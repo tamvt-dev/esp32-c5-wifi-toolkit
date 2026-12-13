@@ -18,7 +18,7 @@ Most ESP32 variants are 2.4 GHz only. The C5 is one of the few microcontrollers 
 - **AP Fingerprinting** — passive OS/vendor identification from beacon and probe frames
 - **Channel Scanner** — full 2.4G + 5G channel sweep
 - **Probe Sniffer** — logs client probe requests (reveals previously connected SSIDs)
-- **WPS PIN brute-force** — standard WPS PIN attack against APs with WPS enabled *(Pixie Dust support is experimental and depends on AP disclosing nonces)*
+- **WPS info capture** — captures E-Hash1, E-Hash2, AuthKey, PKe from WPS handshake (M1→M3). E-SNonce decryption and full Pixie Dust PIN recovery not yet implemented — data is exported for offline analysis.
 - **Beacon Flood** — fake AP beacon injection
 - **Evil Portal** — rogue AP with captive portal
 - **Karma** — responds to directed probe requests to lure clients
