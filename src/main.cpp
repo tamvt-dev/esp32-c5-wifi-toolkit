@@ -2156,27 +2156,32 @@ static void fpParseBeacon(APInfo *a, const uint8_t *d, uint16_t plen, int8_t rss
 
         case IE_RSN:
             // RSN IE layout (IEEE 802.11-2020 §9.4.2.24):
-            //   [0-1]  Version
-            //   [2-5]  Group Cipher (4B)
-            //   [4-5]  Pairwise Count (little-endian)
-            //   [6+]   Pairwise List (count × 4B)
-            //   [6+cnt*4 .. +1]  AKM Count (little-endian)
-            //   [6+cnt*4+2+]     AKM List (count × 4B, type = byte[3])
+            //   [0-1]  Version (2B)
+            //   [2-5]  Group Cipher Suite (4B)
+            //   [6-7]  Pairwise Suite Count (2B, little-endian)
+            //   [8+]   Pairwise Suite List (count × 4B)
+            //   [8+cnt*4 .. +1]  AKM Suite Count (2B, little-endian)
+            //   [8+cnt*4+2+]     AKM Suite List (count × 4B, type = byte[3])
             if (len >= 8) {
-                uint16_t pwCnt = ((uint16_t)ie[4]) | ((uint16_t)ie[5] << 8);
-                // Validate pairwise count doesn't walk past IE
-                uint16_t akmCntOff = 6 + (uint16_t)(pwCnt * 4);
-                if (akmCntOff + 2 <= len) {
+                uint16_t pwCnt = ((uint16_t)ie[6]) | ((uint16_t)ie[7] << 8);
+                // Guard: pairwise count must fit within IE — max (len-8)/4 suites
+                if (pwCnt > (len - 8) / 4) pwCnt = (len - 8) / 4;
+                // Use uint32_t for intermediate to avoid uint16_t overflow
+                uint32_t akmCntOff32 = 8u + (uint32_t)pwCnt * 4u;
+                if (akmCntOff32 + 2u <= (uint32_t)len) {
+                    uint16_t akmCntOff = (uint16_t)akmCntOff32;
                     uint16_t akmCnt = ((uint16_t)ie[akmCntOff]) | ((uint16_t)ie[akmCntOff+1] << 8);
+                    // Guard: cap akmCnt to what actually fits
                     uint16_t akmOff = akmCntOff + 2;
-                    // Loop all AKM suites so transition mode (PSK+SAE) is detected correctly
-                    for (uint16_t ai = 0; ai < akmCnt && akmOff + 4 <= len; ai++, akmOff += 4) {
+                    uint16_t maxAkm = (akmOff <= len) ? (len - akmOff) / 4 : 0;
+                    if (akmCnt > maxAkm) akmCnt = maxAkm;
+                    for (uint16_t ai = 0; ai < akmCnt; ai++, akmOff += 4) {
                         uint8_t akmType = ie[akmOff + 3];
                         if (akmType == 2 || akmType == 6) a->wpa2 = true; // PSK / PSK-SHA256
                         if (akmType == 8 || akmType == 9 || akmType == 12) a->wpa3 = true; // SAE / SAE-EXT / OWE
                     }
                 }
-                if (!a->wpa2 && !a->wpa3) a->wpa2 = true; // has RSN IE with no readable AKM — assume WPA2
+                if (!a->wpa2 && !a->wpa3) a->wpa2 = true; // RSN IE present but no readable AKM — assume WPA2
             }
             break;
 
@@ -4227,7 +4232,8 @@ void setup() {
         uint8_t crc_received = frame[3 + len];
         uint8_t crc_calc     = c5_crc8(frame + 1, 2 + len);
         if (crc_received != crc_calc) {
-            uint8_t nack[6]; uint16_t n = c5_build_frame(nack, C5_RSP_NACK, nullptr, 0);
+            uint8_t err = C5_ERR_CRC;
+            uint8_t nack[6]; uint16_t n = c5_build_frame(nack, C5_RSP_NACK, &err, 1);
             bleTerminalSendRaw(nack, n);
             return;
         }
