@@ -1,0 +1,9 @@
+.pio/
+__pycache__/
+*.pyc
+*.hc22000
+*.pmkid
+*.pot
+*.bin
+*.elf
+src/main.cpp.bak*
