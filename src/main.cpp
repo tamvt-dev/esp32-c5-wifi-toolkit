@@ -2155,16 +2155,28 @@ static void fpParseBeacon(APInfo *a, const uint8_t *d, uint16_t plen, int8_t rss
             break;
 
         case IE_RSN:
-            // RSN IE: check AKM suite for WPA2 (PSK=2) or WPA3 (SAE=8)
-            if (len >= 10) {
-                uint16_t pairwiseCnt = ((uint16_t)ie[4])|((uint16_t)ie[5]<<8);
-                uint16_t akmOff = 6 + pairwiseCnt * 4 + 2;
-                if (akmOff + 4 <= len) {
-                    uint8_t akmType = ie[akmOff + 3];
-                    if (akmType == 2) a->wpa2 = true;
-                    if (akmType == 8) a->wpa3 = true;
+            // RSN IE layout (IEEE 802.11-2020 §9.4.2.24):
+            //   [0-1]  Version
+            //   [2-5]  Group Cipher (4B)
+            //   [4-5]  Pairwise Count (little-endian)
+            //   [6+]   Pairwise List (count × 4B)
+            //   [6+cnt*4 .. +1]  AKM Count (little-endian)
+            //   [6+cnt*4+2+]     AKM List (count × 4B, type = byte[3])
+            if (len >= 8) {
+                uint16_t pwCnt = ((uint16_t)ie[4]) | ((uint16_t)ie[5] << 8);
+                // Validate pairwise count doesn't walk past IE
+                uint16_t akmCntOff = 6 + (uint16_t)(pwCnt * 4);
+                if (akmCntOff + 2 <= len) {
+                    uint16_t akmCnt = ((uint16_t)ie[akmCntOff]) | ((uint16_t)ie[akmCntOff+1] << 8);
+                    uint16_t akmOff = akmCntOff + 2;
+                    // Loop all AKM suites so transition mode (PSK+SAE) is detected correctly
+                    for (uint16_t ai = 0; ai < akmCnt && akmOff + 4 <= len; ai++, akmOff += 4) {
+                        uint8_t akmType = ie[akmOff + 3];
+                        if (akmType == 2 || akmType == 6) a->wpa2 = true; // PSK / PSK-SHA256
+                        if (akmType == 8 || akmType == 9 || akmType == 12) a->wpa3 = true; // SAE / SAE-EXT / OWE
+                    }
                 }
-                if (!a->wpa2 && !a->wpa3) a->wpa2 = true; // has RSN = at least WPA2
+                if (!a->wpa2 && !a->wpa3) a->wpa2 = true; // has RSN IE with no readable AKM — assume WPA2
             }
             break;
 
@@ -2462,7 +2474,7 @@ static TaskHandle_t s_hsTask    = nullptr;
 
 // ---- hsCb packet queue — callback posts raw frames here, worker processes them ----
 // Keeps hsCb ISR-safe: no LOG, no sendFrame, no WiFi API calls in callback context.
-#define HS_PKT_MAX   260   // max raw 802.11 frame we care about
+#define HS_PKT_MAX   400   // max raw 802.11 frame (EAPOL M2 ~150B + header + FCS padding)
 #define HS_QUEUE_LEN  16   // deeper queue — 4-way HS has 4 frames in rapid succession
 
 struct HsPkt {
@@ -2717,7 +2729,8 @@ static void hsCb(void *buf, wifi_promiscuous_pkt_type_t type) {
 
     wifi_promiscuous_pkt_t *pkt = (wifi_promiscuous_pkt_t*)buf;
     uint16_t plen = pkt->rx_ctrl.sig_len;
-    if (plen < 32 || plen > HS_PKT_MAX) return;
+    if (plen < 32) return;
+    if (plen > HS_PKT_MAX) plen = HS_PKT_MAX;  // truncate oversized, don't drop
 
     // Quick pre-filter: must be a Data frame
     if ((pkt->payload[0] & 0x0C) != 0x08) return;
@@ -2798,14 +2811,28 @@ static void hsWorkerFn(void *) {
         const uint8_t *eapol = payload + eapolOff;
         int eapol_rem = (int)payLen - eapolOff;
 
+        // eapol[0]=ver(01), [1]=type(03=EAPOL-Key), [2-3]=body_len
         if (eapol_rem < 5 || eapol[1] != 0x03) { vPortFree(item); continue; }
 
-        // FIX: truncate to EAPOL header length (strip 802.11 trailing garbage)
-        if (eapol_rem >= 4) {
-            uint16_t hdr_body  = ((uint16_t)eapol[2] << 8) | eapol[3];
-            uint16_t hdr_total = 4 + hdr_body;
-            if (eapol_rem > hdr_total) eapol_rem = hdr_total;
+        // Truncate to declared EAPOL body length (strips 802.11 FCS/padding)
+        {
+            int body_total = 4 + (int)(((uint16_t)eapol[2] << 8) | eapol[3]);
+            if (eapol_rem > body_total) eapol_rem = body_total;
         }
+
+        // Offsets from eapol[0] (EAPOL version byte) — per IEEE 802.1X-2004 Table 11-7:
+        //   [0-3]   EAPOL header (ver/type/len)
+        //   [4]     Key Descriptor Type
+        //   [5-6]   Key Info  (ACK=bit7→[6]&0x80, MIC=bit8→[5]&0x01, ENC=bit12→[5]&0x10)
+        //   [7-8]   Key Length
+        //   [9-16]  Replay Counter (8B)
+        //   [17-48] Key Nonce (32B)
+        //   [49-64] EAPOL-Key IV (16B)
+        //   [65-72] RSC (8B)
+        //   [73-80] Key ID / Reserved (8B)
+        //   [81-96] Key MIC (16B)
+        //   [97-98] Key Data Length (2B)
+        //   [99+]   Key Data
 
         if (eapol_rem < 99) {
             LOG_printf(C_YELLOW "[hs] short EAPOL-Key (%d B), skip\n", eapol_rem);
@@ -2820,8 +2847,8 @@ static void hsWorkerFn(void *) {
         bool key_mic = (eapol[5] & 0x01) != 0;
         bool key_enc = (eapol[5] & 0x10) != 0;
 
-        const uint8_t *nonce       = eapol + 17;
-        const uint8_t *key_mic_ptr = eapol + 81;  // MIC field (73-80 = reserved)  // MIC at byte 73 of EAPOL packet
+        const uint8_t *nonce       = eapol + 17;   // Key Nonce at byte 17 (from ver byte)
+        const uint8_t *key_mic_ptr = eapol + 81;   // MIC at byte 81 (from ver byte) ✓
 
         const uint8_t *client_mac = toDS ? src : dst;
         if (!client_mac || (client_mac[0] & 0x01)) { vPortFree(item); continue; }
@@ -2859,6 +2886,18 @@ static void hsWorkerFn(void *) {
             }
 
             if (s->hasPmkid) {
+                // Check fingerprint cache: if AP is WPA3-only, PMKID cannot be
+                // cracked with hashcat -m 22000 (SAE PMK not derived from passphrase)
+                bool wpa3Only = false;
+                for (int fi = 0; fi < s_fpCount; fi++) {
+                    if (memcmp(s_fpAPs[fi].bssid, bssid, 6) == 0) {
+                        if (s_fpAPs[fi].wpa3 && !s_fpAPs[fi].wpa2) wpa3Only = true;
+                        break;
+                    }
+                }
+                if (wpa3Only) {
+                    LOG_printf(C_YELLOW "[hs] PMKID: AP is WPA3-SAE only — PMKID not crackable with PSK method\n");
+                }
                 char p_pmkid[33] = {0};
                 char p_bssid[13] = {0};
                 char p_cli[13]   = {0};
@@ -2898,10 +2937,10 @@ static void hsWorkerFn(void *) {
             //   [49-64] IV(16B)  [65-72] RSC(8B)  [73-80] reserved(8B)
             //   [81-96] MIC(16B)  [97-98] KDLen  [99+] KeyData
             memcpy(s->snonce, nonce, 32);
-            memcpy(s->mic, key_mic_ptr, 16);  // save real MIC before zeroing copy
+            memcpy(s->mic, key_mic_ptr, 16);
             uint16_t copy_len = (uint16_t)eapol_rem < 200 ? (uint16_t)eapol_rem : 200;
             memcpy(s->eapol2, eapol, copy_len);
-            memset(s->eapol2 + 81, 0, 16);  // zero MIC at offset 81    // zero MIC field at offset 73 for hashcat
+            memset(s->eapol2 + 81, 0, 16);    // zero MIC field at offset 81
             s->eapol2_len = (uint8_t)copy_len;
             s->gotMsg2 = true;
 
@@ -3160,14 +3199,17 @@ static void hsTaskFn(void *arg) {
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_band(WIFI_BAND_2G);
 
-    // Signal worker to stop — worker will drain and delete the queue itself
+    // Signal worker to stop — worker will drain, delete queue, then vTaskDelete itself
     s_hsWorkerStop = true;
-    // Wait for worker to finish (it calls vTaskDelete on itself when done)
     if (s_hsWorkerTask) {
-        vTaskDelay(pdMS_TO_TICKS(200));  // give worker time to see the flag
+        // Poll until worker task is gone (max 2s)
+        unsigned long tw = millis();
+        while (eTaskGetState(s_hsWorkerTask) != eDeleted && millis() - tw < 2000) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
         s_hsWorkerTask = nullptr;
     }
-    // Queue ownership transferred to worker — do NOT delete here
+    // Queue already deleted by worker on exit — do NOT touch here
 
     LOG_printf(C_YELLOW "[hs] stopped\n");
     s_hsTask = nullptr;
@@ -3282,12 +3324,12 @@ static void pmkidRxCb(void *buf, wifi_promiscuous_pkt_type_t type) {
     if (!(key_ack && !key_mic && !key_enc)) return;
     LOG_printf(C_GREEN C_BRIGHT "[pmkid] Got M1!" C_RESET "\n");
     s_pmkidGotM1 = true;
-    // Extract PMKID from Key Data (offset 91, length at 89-90)
+    // Extract PMKID from Key Data (KDLen at eapol[97-98], data at eapol+99)
     uint16_t kdLen = ((uint16_t)eapol[97]<<8)|eapol[98];
     if (kdLen == 0 || (int)(erem-99) < (int)kdLen) {
         LOG_printf(C_YELLOW "[pmkid] M1 no Key Data" C_RESET "\n"); s_pmkidStop=true; return;
     }
-    const uint8_t *kd = eapol+91;
+    const uint8_t *kd = eapol+99;
     for (int i=0; i+22<=(int)kdLen; i++) {
         if (kd[i]==0xDD&&kd[i+1]==0x14&&kd[i+2]==0x00&&kd[i+3]==0x0F&&kd[i+4]==0xAC&&kd[i+5]==0x04) {
             const uint8_t *pv = kd+i+6;
