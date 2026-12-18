@@ -52,7 +52,7 @@ Captures E-Hash1, E-Hash2, AuthKey, Enrollee Nonce, and Registrar Nonce from the
 
 E-SNonce1/2 decryption (requires M5/M7 and KeyWrapKey AES unwrap) and full Pixie Dust PIN recovery are **not yet implemented** in this release.
 - Beacon flood, Evil Portal, Karma
-- SOCKS5 proxy
+- SOCKS4 proxy
 - LLMNR / NBT-NS responder
 
 ## Bug fixes in this release

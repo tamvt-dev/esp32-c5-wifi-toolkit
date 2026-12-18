@@ -160,6 +160,7 @@
 #define C5_ERR_UNKNOWN_CMD       0x01
 #define C5_ERR_INVALID_FRAME     0x02
 #define C5_ERR_BUSY              0x03
+#define C5_ERR_CRC               0x04
 #define C5_ERR_WIFI_FAIL         0x10
 #define C5_ERR_NO_AP             0x11
 #define C5_ERR_AUTH_FAIL         0x12
