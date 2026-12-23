@@ -22,7 +22,7 @@ Most ESP32 variants are 2.4 GHz only. The C5 is one of the few microcontrollers 
 - **Beacon Flood** — fake AP beacon injection
 - **Evil Portal** — rogue AP with captive portal
 - **Karma** — responds to directed probe requests to lure clients
-- **SOCKS5 Proxy** — tunnels TCP traffic through the C5 when connected to a target network
+- **SOCKS4 Proxy** — tunnels TCP traffic through the C5 when connected to a target network
 - **LLMNR / NBT-NS Responder** — credential capture on local networks
 
 ## Hardware
