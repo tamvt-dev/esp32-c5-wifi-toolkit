@@ -4383,6 +4383,7 @@ static void handleSerialCmd(const String &line) {
         out->println("widsstop   — stop WIDS");
         out->println("clientscan [sec=15]  — sniff all channels for client devices");
         out->println("clientscanstop");
+        out->println("radar <bssid> [sec=10]  — RSSI distance estimator");
         out->println("wpspixie <bssid> <ch>  — WPS info capture (E-Hash1/2, AuthKey; E-SNonce not yet decrypted)");
         out->println("wpsstop");
         out->println("");

@@ -63,7 +63,6 @@
 
 // --- Beacon Flood ---
 #define C5_CMD_BEACON_FLOOD_START 0x4E  // [channel][count_h][count_l][ssid_prefix_len][ssid_prefix...]
-                                        // count=0 means infinite
 #define C5_CMD_BEACON_FLOOD_STOP  0x4F
 
 // --- Sniffer ---
@@ -77,29 +76,8 @@
 // --- Deauth Flood (scan + deauth all APs on band, or selected list) ---
 #define C5_CMD_DEAUTH_FLOOD_START 0x61
 // payload mode=0: [0x00][band: 0=2.4G 1=5G 2=both]
-// payload mode=1: [0x01][count][{bssid 6B, channel 1B} x count]  — no limit
+// payload mode=1: [0x01][count][{bssid 6B, channel 1B} x count]
 #define C5_CMD_DEAUTH_FLOOD_STOP  0x62
-
-// --- Handshake capture (WPA2 4-way) ---
-#define C5_CMD_HANDSHAKE_START   0x63  // [bssid 6B][channel 1B][seconds 1B]
-#define C5_CMD_HANDSHAKE_STOP    0x64
-
-// --- PMKID Attack (active, no client needed) ---
-#define C5_CMD_PMKID_ATTACK      0x6E  // [bssid 6B][channel 1B][ssid_len 1B][ssid...]
-#define C5_CMD_PMKID_STOP        0x6F
-
-// --- AP Fingerprint / Channel Scanner ---
-#define C5_CMD_AP_FINGER         0x67  // [channel 1B][seconds 1B]
-#define C5_CMD_CH_SCAN           0x68  // [seconds 1B]
-#define C5_CMD_FP_STOP           0x69
-
-// --- Probe Sniffer ---
-#define C5_CMD_PROBE_SNIFF_START 0x6A  // [channel 1B] (0=current channel)
-#define C5_CMD_PROBE_SNIFF_STOP  0x6B
-
-// --- WPS Pixie Dust ---
-#define C5_CMD_WPS_PIXIE_START   0x6C  // [bssid 6B][channel 1B]
-#define C5_CMD_WPS_PIXIE_STOP    0x6D
 
 // --- OTA (update C5 firmware) ---
 #define C5_CMD_OTA_START         0x70  // [size 4B]
@@ -131,28 +109,6 @@
 
 // Sniffer (async)
 #define C5_RSP_SNIFF_PKT         0x58  // [channel][rssi][len_h][len_l][raw frame...]
-
-// Handshake capture (async, one per complete 4-way)
-// [bssid 6B][client 6B][ssid_len 1B][ssid][anonce 32B][snonce 32B][mic 16B][eapol2_len][eapol2...]
-#define C5_RSP_HANDSHAKE         0x65
-
-// PMKID capture (async, from EAPOL msg1 — no client needed)
-// [bssid 6B][client 6B][pmkid 16B][ssid_len 1B][ssid...]
-#define C5_RSP_PMKID             0x66
-
-// AP Fingerprint record (async, one per new AP seen)
-// [bssid 6B][ch 1B][rssi 1B][flags 1B][ssid_len 1B][ssid][he_mcs 1B][he_ss 1B][he_chw_h 1B][he_chw_l 1B]
-// flags: b0=WPA2 b1=WPA3 b2=WPS b3=HT b4=VHT b5=HE b6=TWT
-#define C5_RSP_AP_FINGER         0x67
-
-// Probe Request capture (async)
-// [mac 6B][rssi 1B (signed)][ch 1B][ssid_len 1B][ssid...]
-// ssid_len=0 means wildcard probe (scanning for any SSID)
-#define C5_RSP_PROBE_REQ         0x68
-
-// WPS Pixie Dust data (sent when M3 captured)
-// [ap_mac 6B][e_hash1 32B][e_hash2 32B][auth_key 32B][e_nonce 16B][r_nonce 16B]
-#define C5_RSP_WPS_PIXIE         0x69
 
 // ==================================================================
 // Error codes
